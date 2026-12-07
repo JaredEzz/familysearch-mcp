@@ -256,6 +256,48 @@ server.tool(
 );
 
 server.tool(
+  'get-family',
+  "Get a person's immediate family: parents (with siblings) and spouses (with children)",
+  {
+    personId: z.string().describe('Person ID'),
+  },
+  async ({ personId }: { personId: string }) => {
+    if (!isAuthenticated()) {
+      return { content: [{ type: 'text', text: authRequiredText() }] };
+    }
+
+    try {
+      const fam = (await sessionClient.getFamilyMembers(personId)) as any;
+      const fmt = (p: any) => (p ? `${p.name || 'Unknown'} (${p.lifespan || '?'}) [${p.id}]` : '—');
+      const kids = (f: any) =>
+        (f.children || []).map((c: any) => `    - ${fmt(c.child || c)}${(c.child || c)?.id === personId ? '  ← this person' : ''}`);
+      const lines: string[] = [];
+      for (const f of fam.parents || []) {
+        lines.push(`Parents${f.preferred ? ' (preferred)' : ''}: ${fmt(f.parent1)} + ${fmt(f.parent2)}`);
+        lines.push(...kids(f));
+      }
+      for (const f of fam.spouses || []) {
+        const spouse = f.parent1?.id === personId ? f.parent2 : f.parent1;
+        const ev = f.event?.details;
+        const when = ev ? ` — married ${ev.date?.original || '?'}${ev.place?.localizedText ? `, ${ev.place.localizedText}` : ''}` : '';
+        lines.push(`Spouse${f.preferred ? ' (preferred)' : ''}: ${fmt(spouse)}${when}`);
+        let fam2 = f;
+        if (!f.children?.length && f.childrenCount && spouse?.id && spouse.id !== 'UNKNOWN') {
+          // FamilySearch omits children on some couples when viewed from one side; read them from the spouse's view.
+          const other = (await sessionClient.getFamilyMembers(spouse.id)) as any;
+          fam2 = (other.spouses || []).find((x: any) => x.coupleId === f.coupleId || x.id === f.id) || f;
+        }
+        lines.push(...kids(fam2));
+        if (!fam2.children?.length && f.childrenCount) lines.push(`    (${f.childrenCount} children not returned)`);
+      }
+      return { content: [{ type: 'text', text: lines.length ? lines.join('\n') : 'No family members recorded.' }] };
+    } catch (error) {
+      return { content: [{ type: 'text', text: `Error fetching family: ${formatError(error)}` }] };
+    }
+  },
+);
+
+server.tool(
   'get-ancestors',
   'Get ancestors of a specific person',
   {
